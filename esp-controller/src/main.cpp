@@ -34,6 +34,11 @@
 // internal paged buffer, saving ~38 kB of static RAM (otherwise DRAM overflows).
 GxEPD2_3C<GxEPD2_1160c_GDEY116Z91, GxEPD2_1160c_GDEY116Z91::HEIGHT / 4> display(GxEPD2_1160c_GDEY116Z91(EPD_CS, EPD_DC, EPD_RST, EPD_BUSY));
 
+// Rotate the rendered image 180° before writing it to the panel. Set to 1 when
+// the frame is mounted upside down. The streaming writeImage() path ignores
+// setRotation() (it never calls _rotate()), so we flip the pixel data ourselves.
+#define ROTATE_180 1
+
 // Native panel dimensions (writeImage always works in native orientation, ignoring rotation).
 static const int16_t W = 960;
 static const int16_t H = 640;
@@ -43,6 +48,32 @@ static const int STRIP_H = 80; // strip height (640 / 80 = 8 strips)
 // Buffers for one strip (static → no allocation, no fragmentation).
 uint8_t blackStrip[STRIDE * STRIP_H]; // 9600 B
 uint8_t redStrip[STRIDE * STRIP_H]; // 9600 B
+
+#if ROTATE_180
+// Reverse the 8 bits of a byte (bit 0 <-> bit 7). This is the horizontal half of
+// a 180° rotation; row/byte order is handled by reversing the array below.
+static inline uint8_t reverseBits(uint8_t b)
+{
+    b = (uint8_t)(((b & 0xF0) >> 4) | ((b & 0x0F) << 4));
+    b = (uint8_t)(((b & 0xCC) >> 2) | ((b & 0x33) << 2));
+    b = (uint8_t)(((b & 0xAA) >> 1) | ((b & 0x55) << 1));
+    return b;
+}
+
+// Rotate a 1-bpp strip 180° in place. With rows packed MSB-first and W a multiple
+// of 8, this is: reverse the whole byte array (flips row order and byte-within-row
+// order) + bit-reverse each byte (flips the 8 pixels within a byte).
+static void rotate180(uint8_t* buf, size_t nb)
+{
+    for (size_t i = 0, j = nb - 1; i < j; ++i, --j) {
+        uint8_t a = reverseBits(buf[i]);
+        buf[i] = reverseBits(buf[j]);
+        buf[j] = a;
+    }
+    if (nb & 1) // odd length: the middle byte still needs its bits flipped
+        buf[nb / 2] = reverseBits(buf[nb / 2]);
+}
+#endif
 
 // Result of fetching a frame: whether the full image was streamed and how long to sleep next.
 struct FrameResult {
@@ -186,7 +217,15 @@ FrameResult fetchFrame()
         }
 
         // Write strip directly into controller RAM (not visible until refresh).
+#if ROTATE_180
+        // 180° rotation: flip the strip's pixels and place it at the mirrored
+        // vertical position (top strip becomes bottom strip).
+        rotate180(blackStrip, nb);
+        rotate180(redStrip, nb);
+        display.writeImage(blackStrip, redStrip, 0, H - y - sh, W, sh);
+#else
         display.writeImage(blackStrip, redStrip, 0, y, W, sh);
+#endif
     }
     http.end();
 
