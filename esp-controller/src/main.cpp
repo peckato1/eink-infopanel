@@ -16,7 +16,7 @@
 // whole block (or #undef BAT_ADC_PIN) if you have no divider; telemetry will
 // then omit vbat.
 #define BAT_ADC_PIN 34 // ADC1, typically GPIO34 - verify for your board revision
-#define BAT_DIVIDER 2.0 // Vbat = Vadc * BAT_DIVIDER (adjust to match actual divider)
+#define BAT_DIVIDER 1.769388 // Vbat = Vadc * BAT_DIVIDER
 
 #define DEFAULT_SLEEP_SECONDS 1800UL // 30 min
 #define MIN_SLEEP_SECONDS 60UL // 1 min
