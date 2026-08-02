@@ -26,7 +26,7 @@ class Renderer:
         self._fonts = FontSet.load(settings)
         self._icons = IconSet()
 
-    def render(self, data: DashboardData) -> Image.Image:
+    def render(self, data: DashboardData, vbat: float | None = None) -> Image.Image:
         image = Image.new("RGB", (W_PORTRAIT, H_PORTRAIT), WHITE)
         draw = ImageDraw.Draw(image)
         # Draw text without anti-aliasing: the 3-color panel is bilevel per
@@ -46,6 +46,6 @@ class Renderer:
         sections.daily.draw(canvas, data.daily)
         sections.summary.draw(canvas, data.recent)
         sections.calendar.draw(canvas, data.events, data.now)
-        sections.footer.draw(canvas, data.now)
+        sections.footer.draw(canvas, data.now, vbat)
 
         return image

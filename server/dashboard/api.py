@@ -26,7 +26,8 @@ def _telemetry() -> TelemetrySink:
 @bp.get("/image.bin")
 def image_bin() -> Response:
     """Packed frame for the firmware, with the next wake-up hint."""
-    frame = _service().build_frame()
+    vbat = request.args.get("vbat", type=float)
+    frame = _service().build_frame(vbat=vbat)
     return Response(
         frame.payload,
         status=200,
@@ -41,7 +42,8 @@ def image_bin() -> Response:
 @bp.get("/preview")
 def preview() -> Response:
     """Human-friendly PNG of the current design, for development."""
-    image = _service().render_image()
+    vbat = request.args.get("vbat", type=float)
+    image = _service().render_image(vbat=vbat)
     buf = io.BytesIO()
     image.save(buf, format="PNG")
     buf.seek(0)

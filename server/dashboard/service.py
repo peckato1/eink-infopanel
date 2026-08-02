@@ -38,15 +38,19 @@ class DashboardService:
         self._source = source
         self._renderer = renderer
 
-    def render_image(self, now: datetime | None = None) -> Image.Image:
+    def render_image(
+        self, now: datetime | None = None, vbat: float | None = None
+    ) -> Image.Image:
         """Render the current dashboard as a portrait design image."""
         data = self._source.fetch(now or datetime.now())
-        return self._renderer.render(data)
+        return self._renderer.render(data, vbat)
 
-    def build_frame(self, now: datetime | None = None) -> Frame:
+    def build_frame(
+        self, now: datetime | None = None, vbat: float | None = None
+    ) -> Frame:
         """Render and pack a frame, and compute the next wake-up time."""
         now = (now or datetime.now()).astimezone()
-        image = self.render_image(now)
+        image = self.render_image(now, vbat)
         payload = pack_frame(image, self._settings.panel)
         return Frame(
             payload=payload,

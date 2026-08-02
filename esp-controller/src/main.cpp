@@ -166,13 +166,19 @@ static bool parseHttpDate(const char* s, time_t& out)
  * Downloads the image in strips into controller RAM and computes next wakeup from headers.
  * Does NOT refresh! renderFrame() does that only on success. On error the old image stays.
  */
-FrameResult fetchFrame()
+FrameResult fetchFrame(float vbat)
 {
     FrameResult r;
     HTTPClient http;
     WiFiClient client;
 
+    // Pass the battery voltage so the server can render it into the footer.
     String url = String(SECRET_API_PREFIX) + API_IMAGE_PATH;
+    if (!isnan(vbat)) {
+        char q[24];
+        snprintf(q, sizeof(q), "?vbat=%.2f", vbat);
+        url += q;
+    }
     Serial.printf("GET %s\n", url.c_str());
     if (!http.begin(client, url)) {
         Serial.println("http.begin failed");
@@ -271,12 +277,11 @@ const char* wakeReason()
  *  @param sleepSeconds the sleep about to be taken — the interval until the next
  *         expected check-in, so the server can flag genuinely missed updates.
  *  @param retries number of extra fetch attempts beyond the first (0 = clean fetch). */
-void postTelemetry(bool renderOk, uint32_t sleepSeconds, int retries)
+void postTelemetry(bool renderOk, uint32_t sleepSeconds, int retries, float vbat)
 {
     char body[224];
     int len = snprintf(body, sizeof(body), "{\"rssi\":%d,\"heap\":%u,\"render_ok\":%s,\"wake\":\"%s\",\"sleep\":%u,\"retries\":%d", WiFi.RSSI(), (unsigned)ESP.getFreeHeap(), renderOk ? "true" : "false", wakeReason(), (unsigned)sleepSeconds, retries);
 
-    float vbat = readBattery();
     if (!isnan(vbat)) {
         len += snprintf(body + len, sizeof(body) - len, ",\"vbat\":%.2f", vbat);
     }
@@ -335,11 +340,14 @@ void setup()
     // Fetch image + next wakeup from response headers. A fetch can fail on a
     // transient network hiccup or a short stream, so retry a couple of times
     // before giving up (up to 3 attempts total).
-    FrameResult frame = fetchFrame();
+    // Read the battery once and reuse it for the image request and telemetry.
+    float vbat = readBattery();
+
+    FrameResult frame = fetchFrame(vbat);
     int retries = 0;
     for (; !frame.imageOk && retries < 2; retries++) {
         Serial.printf("Fetch failed, retry %d/2...\n", retries + 1);
-        frame = fetchFrame();
+        frame = fetchFrame(vbat);
     }
 
     // Render guarded so its outcome never blocks the sleep path.
@@ -347,7 +355,7 @@ void setup()
     Serial.println(renderOk ? "Rendered." : "Fetch/render failed, display unchanged.");
 
     uint32_t sleepSecs = frame.haveSleep ? frame.sleepSeconds : DEFAULT_SLEEP_SECONDS;
-    postTelemetry(renderOk, sleepSecs, retries);
+    postTelemetry(renderOk, sleepSecs, retries, vbat);
     goToSleep(sleepSecs);
 }
 
