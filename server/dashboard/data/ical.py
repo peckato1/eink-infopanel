@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import time as _time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 
 import icalendar
 import recurring_ical_events
@@ -41,34 +41,75 @@ def expand_ics(
     cal = icalendar.Calendar.from_ical(raw)
     out: list[CalendarEvent] = []
     for comp in recurring_ical_events.of(cal).between(start, end):
-        dt = comp["DTSTART"].dt
         title = str(comp.get("SUMMARY", "")).strip()
         if not title:
             continue
-
-        if isinstance(dt, datetime):
-            if dt.tzinfo is not None:
-                dt = dt.astimezone(tz)
-            out.append(
-                CalendarEvent(
-                    date=dt.date(),
-                    time=dt.strftime("%H:%M"),
-                    title=title,
-                    all_day=False,
-                    calendar=label,
-                )
-            )
-        else:  # a plain date → all-day event
-            out.append(
-                CalendarEvent(
-                    date=dt,
-                    time="",
-                    title=title,
-                    all_day=True,
-                    calendar=label,
-                )
-            )
+        out.extend(_occurrence_events(comp, title, label, start, end, tz))
     return out
+
+
+def _occurrence_events(
+    comp,
+    title: str,
+    label: str,
+    start: datetime,
+    end: datetime,
+    tz,
+) -> list[CalendarEvent]:
+    """Map one expanded occurrence to one event per day it covers.
+
+    A multi-day entry (a holiday, a trip) has to appear on every day it runs,
+    not just its first, and one that began before the window still shows on
+    the days it reaches into. Days after the first are emitted as all-day rows:
+    the event occupies the whole of them, so repeating its start time would lie.
+    """
+    dt = comp["DTSTART"].dt
+    if isinstance(dt, datetime):
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(tz)
+        first_day, head_time, head_all_day = dt.date(), dt.strftime("%H:%M"), False
+    else:  # a plain date → all-day event
+        first_day, head_time, head_all_day = dt, "", True
+    last_day = max(first_day, _last_day(comp, first_day, tz))
+
+    # Clip to the window; ``end`` is exclusive, so its own day only counts
+    # when the window ends past midnight.
+    first_day = max(first_day, start.date())
+    last_day = min(last_day, (end - timedelta(seconds=1)).date())
+
+    events: list[CalendarEvent] = []
+    day = first_day
+    while day <= last_day:
+        head = day == first_day
+        events.append(
+            CalendarEvent(
+                date=day,
+                time=head_time if head else "",
+                title=title,
+                all_day=head_all_day or not head,
+                calendar=label,
+            )
+        )
+        day += timedelta(days=1)
+    return events
+
+
+def _last_day(comp, first_day: date, tz) -> date:
+    """Return the last day an occurrence covers (inclusive).
+
+    ``DTEND`` is exclusive in both forms: an all-day event ends on the date
+    after its final day, and a timed one ending at midnight belongs to the
+    previous day.
+    """
+    dtend = comp.get("DTEND")
+    if dtend is None:
+        return first_day
+    dt = dtend.dt
+    if not isinstance(dt, datetime):
+        return dt - timedelta(days=1)
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(tz)
+    return dt.date() - timedelta(days=1) if dt.time() == time.min else dt.date()
 
 
 class IcalCalendarSource:
