@@ -17,6 +17,7 @@ from datetime import datetime, time, timedelta
 import caldav
 
 from ..config import CaldavConfig
+from ..localzone import local_zone
 from ..models import CalendarEvent
 from .ical import expand_ics
 
@@ -51,7 +52,7 @@ class CaldavCalendarSource:
             )
             return cached[1]
 
-        tz = now.astimezone().tzinfo  # system local timezone
+        tz = local_zone()
         start = datetime.combine(now.date(), time.min, tzinfo=tz)
         end = start + timedelta(days=self._window_days)
 

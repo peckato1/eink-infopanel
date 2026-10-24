@@ -17,6 +17,7 @@ import recurring_ical_events
 import requests
 
 from ..config import CalendarConfig
+from ..localzone import local_zone
 from ..models import CalendarEvent
 
 log = logging.getLogger(__name__)
@@ -131,7 +132,7 @@ class IcalCalendarSource:
         self._session = requests.Session()
 
     def events(self, now: datetime) -> list[CalendarEvent]:
-        tz = now.astimezone().tzinfo  # system local timezone
+        tz = local_zone()
         start = datetime.combine(now.date(), time.min, tzinfo=tz)
         end = start + timedelta(days=self._window_days)
 

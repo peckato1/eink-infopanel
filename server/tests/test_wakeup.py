@@ -10,6 +10,7 @@ import sys
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -67,6 +68,15 @@ def test_result_is_always_in_the_future():
         for mm in (0, 7, 30, 47, 59):
             now = _at(2026, 7, 10, hh, mm)
             assert next_wakeup(now, BASE) > now.timestamp()
+
+
+def test_quiet_night_across_dst_switch_wakes_at_local_morning():
+    """With a real zone, the night CEST→CET still wakes at 06:00 local (CET)."""
+    prague = ZoneInfo("Europe/Prague")
+    settings = replace(BASE, quiet_start="23:00", quiet_end="06:00")
+    now = datetime(2026, 10, 24, 23, 10, tzinfo=prague)
+    expected = datetime(2026, 10, 25, 5, 0, tzinfo=timezone.utc)
+    assert next_wakeup(now, settings) == int(expected.timestamp())
 
 
 if __name__ == "__main__":

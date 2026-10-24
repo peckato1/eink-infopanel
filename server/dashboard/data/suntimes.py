@@ -14,6 +14,7 @@ from astral import Observer
 from astral.sun import sunrise, sunset
 
 from ..config import LocationConfig
+from ..localzone import local_zone
 from ..models import ForecastPoint, WeatherNow, WeatherRecent
 from . import WeatherSource
 
@@ -38,7 +39,7 @@ class SunTimesWeatherSource:
 
         Empty when the sun neither rises nor sets (polar day/night), leaving the underlying source's values in place.
         """
-        tz = now.astimezone().tzinfo  # now is naive local; attach the system zone
+        tz = local_zone()
         try:
             rise = sunrise(self._observer, date=now.date(), tzinfo=tz)
             set_ = sunset(self._observer, date=now.date(), tzinfo=tz)

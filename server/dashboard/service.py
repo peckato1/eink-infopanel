@@ -13,6 +13,7 @@ from PIL import Image
 from .config import Settings
 from .data import DataSource
 from .encoding import pack_frame
+from .localzone import local_zone
 from .rendering import Renderer
 from .wakeup import next_wakeup
 
@@ -49,7 +50,7 @@ class DashboardService:
         self, now: datetime | None = None, vbat: float | None = None
     ) -> Frame:
         """Render and pack a frame, and compute the next wake-up time."""
-        now = (now or datetime.now()).astimezone()
+        now = (now or datetime.now()).astimezone(local_zone())
         image = self.render_image(now, vbat)
         payload = pack_frame(image, self._settings.panel)
         return Frame(

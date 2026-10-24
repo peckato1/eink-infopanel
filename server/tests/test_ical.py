@@ -99,6 +99,19 @@ def test_recurring_event_expands_per_occurrence():
     ]
 
 
+def test_event_after_dst_switch_keeps_wall_time():
+    """A window spanning the CEST→CET switch renders each side in its own offset."""
+    start = datetime.combine(date(2026, 10, 24), time.min, tzinfo=TZ)
+    events = expand_ics(
+        _ics("UID:9\nDTSTART:20261026T090000Z\nDTEND:20261026T093000Z\nSUMMARY:Porada"),
+        "W",
+        start,
+        start + timedelta(days=7),
+        TZ,
+    )
+    assert [(e.date, e.time) for e in events] == [(date(2026, 10, 26), "10:00")]
+
+
 def test_untitled_event_is_skipped():
     assert _expand("UID:8\nDTSTART;VALUE=DATE:20260810\nSUMMARY: ") == []
 
