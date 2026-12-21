@@ -143,7 +143,7 @@ url    = "http://victoria.lan:8428"
 device = "dashboard"
 ```
 
-Exported metrics: `esp_rssi_dbm`, `esp_free_heap_bytes`, `esp_battery_volts`, `esp_render_ok`, `esp_wake_info{reason=…}`, `esp_sleep_interval_seconds`, `esp_last_seen_seconds`.
+Exported metrics: `esp_rssi_dbm`, `esp_free_heap_bytes`, `esp_battery_volts`, `esp_render_ok`, `esp_wake_info{reason=…}`, `esp_reset_info{reason=…}` (`brownout`, `watchdog`, `panic`, …), `esp_refresh_seconds`, `esp_sleep_interval_seconds`, `esp_last_seen_seconds`.
 
 ## API
 

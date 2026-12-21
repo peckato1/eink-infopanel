@@ -20,6 +20,11 @@ from .config import Settings
 #: the new day has begun when the frame is rendered.
 _ROLLOVER_OFFSET = timedelta(seconds=60)
 
+#: The ESP32's deep-sleep timer runs fast (~0.7 %), so it wakes some seconds
+#: before its slot. Treat "just before a slot" as that slot: otherwise the next
+#: wake-up is the very same slot seconds later, and the panel refreshes twice.
+_EARLY_WAKE_TOLERANCE = timedelta(seconds=120)
+
 
 def next_wakeup(now: datetime, settings: Settings) -> int:
     """Return the absolute epoch second the firmware should next wake at.
@@ -30,7 +35,7 @@ def next_wakeup(now: datetime, settings: Settings) -> int:
     interval = timedelta(seconds=settings.refresh_interval_s)
 
     if settings.wake_align:
-        base = _align_up(now, settings.refresh_interval_s)
+        base = _align_up(now + _EARLY_WAKE_TOLERANCE, settings.refresh_interval_s)
     else:
         base = now + interval
 

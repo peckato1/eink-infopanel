@@ -31,6 +31,12 @@ _GAUGES = (
     ("retries", "esp_fetch_retries"),
 )
 
+#: String report fields → exported info metric, labelled ``reason``.
+_INFOS = (
+    ("wake", "esp_wake_info"),
+    ("reset", "esp_reset_info"),
+)
+
 
 class TelemetrySink(Protocol):
     """Consumes one device telemetry report."""
@@ -107,9 +113,17 @@ def render_prometheus(report: Mapping[str, object], device: str, *, now: float) 
             f"esp_render_ok{{{device_label}}} {1 if report['render_ok'] else 0}"
         )
 
-    wake = report.get("wake")
-    if wake is not None:
-        lines.append(f'esp_wake_info{{{device_label},reason="{_escape(str(wake))}"}} 1')
+    # Firmware reports the panel refresh duration in ms; export seconds.
+    refresh_ms = _as_float(report.get("refresh_ms"))
+    if refresh_ms is not None:
+        lines.append(f"esp_refresh_seconds{{{device_label}}} {refresh_ms / 1000:g}")
+
+    for field, metric in _INFOS:
+        value = report.get(field)
+        if value is not None:
+            lines.append(
+                f'{metric}{{{device_label},reason="{_escape(str(value))}"}} 1'
+            )
 
     if not lines:
         return ""

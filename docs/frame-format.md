@@ -40,12 +40,20 @@ X-Next-Wakeup: 1783166400
   "heap": 108231,
   "render_ok": true,
   "wake": "timer",
+  "reset": "deepsleep",
+  "sleep": 3585,
+  "retries": 0,
+  "refresh_ms": 23120,
   "vbat": 3.92
 }
 ```
 
-- `render_ok` — whether the full frame was downloaded and a display refresh was issued.
+- `render_ok` — whether the full frame was downloaded and the display refresh finished (the panel released BUSY within 90 s).
 - `wake` — `"timer"` (deep-sleep timer expiry) or `"poweron"` (first boot / reset).
+- `reset` — why the chip last reset (`esp_reset_reason()`): `"deepsleep"` for a normal wake-up, `"poweron"`, `"brownout"`, `"watchdog"`, `"panic"`, `"sw"`, `"ext"` or `"unknown"`.
+- `sleep` — the sleep about to be taken, in seconds.
+- `retries` — extra fetch attempts beyond the first.
+- `refresh_ms` — how long the panel refresh took, BUSY included; `0` when no refresh was issued.
 - `vbat` — battery voltage in V; the key is **absent** when the board has no battery measurement.
 
 ## Dimensions and orientation

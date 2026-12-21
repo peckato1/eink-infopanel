@@ -38,6 +38,11 @@ def test_on_boundary_moves_strictly_forward():
     assert _wake(_at(2026, 7, 10, 14, 30), BASE) == _at(2026, 7, 10, 15, 0)
 
 
+def test_early_wake_counts_as_its_slot():
+    # The sleep timer runs fast: woken at 14:29:35 for 14:30, next is 15:00, not 14:30.
+    assert _wake(_at(2026, 7, 10, 14, 29, 35), BASE) == _at(2026, 7, 10, 15, 0)
+
+
 def test_day_rollover_wakes_at_midnight():
     assert _wake(_at(2026, 7, 10, 23, 47), BASE) == _at(2026, 7, 11, 0, 0)
 

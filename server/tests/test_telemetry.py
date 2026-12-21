@@ -30,6 +30,8 @@ SAMPLE = {
     "vbat": 3.94,
     "sleep": 1800,
     "retries": 2,
+    "reset": "brownout",
+    "refresh_ms": 23450,
 }
 
 
@@ -43,6 +45,8 @@ def test_render_covers_all_fields():
     assert 'esp_fetch_retries{device="panel"} 2' in lines
     assert 'esp_render_ok{device="panel"} 1' in lines
     assert 'esp_wake_info{device="panel",reason="timer"} 1' in lines
+    assert 'esp_reset_info{device="panel",reason="brownout"} 1' in lines
+    assert 'esp_refresh_seconds{device="panel"} 23.45' in lines
     assert 'esp_last_seen_seconds{device="panel"} 1783692000' in lines
 
 

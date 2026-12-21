@@ -25,6 +25,13 @@
 // Timeout for best-effort telemetry (connect + read).
 #define TELEMETRY_TIMEOUT_MS 2500
 
+// GxEPD2 gives up waiting for a full refresh of this panel after 25 s and returns
+// as if it were done, while a 3-colour refresh nominally takes ~23 s and runs
+// longer when cold or on a weak battery. Cutting the panel's power then aborts the
+// refresh mid-waveform, which can leave the screen black. After refresh() we
+// therefore keep waiting on BUSY ourselves, up to this long in total.
+#define REFRESH_MAX_MS 90000UL
+
 // API endpoint paths, appended to SECRET_API_PREFIX (from secrets.h).
 #define API_IMAGE_PATH "/api/v1/image.bin"
 #define API_TELEMETRY_PATH "/api/v1/telemetry"
@@ -240,15 +247,26 @@ FrameResult fetchFrame(float vbat)
 }
 
 /**
- * Issues a full refresh of the frame. GxEPD2 refresh is void with an internal busy-wait  timeout, so "success" means the full frame was streamed and refresh was issued.
- * Called only when imageOk to avoid a partial image on screen.
+ * Issues a full refresh of the frame. Called only when imageOk to avoid a partial image on screen.
+ * GxEPD2's refresh() returns after at most 25 s even if the panel is still busy, so keep
+ * waiting for BUSY to clear (up to REFRESH_MAX_MS) before anyone cuts the panel's power.
+ * @param refreshMs set to how long the refresh took, BUSY included (0 if none was issued).
+ * @return true if the refresh was issued and finished; false if there was nothing to show
+ *         or the panel was still busy after REFRESH_MAX_MS.
  */
-bool renderFrame(const FrameResult& r)
+bool renderFrame(const FrameResult& r, uint32_t& refreshMs)
 {
+    refreshMs = 0;
     if (!r.imageOk)
         return false;
+    unsigned long start = millis();
     display.refresh(false);
-    return true;
+    while (digitalRead(EPD_BUSY) == HIGH && millis() - start < REFRESH_MAX_MS)
+        delay(50);
+    refreshMs = millis() - start;
+    bool done = digitalRead(EPD_BUSY) != HIGH;
+    Serial.printf("Refresh %s after %u ms\n", done ? "finished" : "STILL BUSY", (unsigned)refreshMs);
+    return done;
 }
 
 /** @brief Reads battery voltage from ADC (calibrated mV → V via divider). Returns NAN if unavailable. */
@@ -273,14 +291,40 @@ const char* wakeReason()
     }
 }
 
+/** @brief Why the chip last reset — tells a brownout or crash apart from a plain power-on. */
+const char* resetReason()
+{
+    switch (esp_reset_reason()) {
+    case ESP_RST_POWERON:
+        return "poweron";
+    case ESP_RST_EXT:
+        return "ext";
+    case ESP_RST_SW:
+        return "sw";
+    case ESP_RST_PANIC:
+        return "panic";
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT:
+        return "watchdog";
+    case ESP_RST_DEEPSLEEP:
+        return "deepsleep";
+    case ESP_RST_BROWNOUT:
+        return "brownout";
+    default:
+        return "unknown";
+    }
+}
+
 /** @brief Best-effort telemetry: POST JSON, short timeout, result ignored.
  *  @param sleepSeconds the sleep about to be taken — the interval until the next
  *         expected check-in, so the server can flag genuinely missed updates.
- *  @param retries number of extra fetch attempts beyond the first (0 = clean fetch). */
-void postTelemetry(bool renderOk, uint32_t sleepSeconds, int retries, float vbat)
+ *  @param retries number of extra fetch attempts beyond the first (0 = clean fetch).
+ *  @param refreshMs how long the panel refresh took (0 = no refresh issued). */
+void postTelemetry(bool renderOk, uint32_t sleepSeconds, int retries, float vbat, uint32_t refreshMs)
 {
-    char body[224];
-    int len = snprintf(body, sizeof(body), "{\"rssi\":%d,\"heap\":%u,\"render_ok\":%s,\"wake\":\"%s\",\"sleep\":%u,\"retries\":%d", WiFi.RSSI(), (unsigned)ESP.getFreeHeap(), renderOk ? "true" : "false", wakeReason(), (unsigned)sleepSeconds, retries);
+    char body[256];
+    int len = snprintf(body, sizeof(body), "{\"rssi\":%d,\"heap\":%u,\"render_ok\":%s,\"wake\":\"%s\",\"reset\":\"%s\",\"sleep\":%u,\"retries\":%d,\"refresh_ms\":%u", WiFi.RSSI(), (unsigned)ESP.getFreeHeap(), renderOk ? "true" : "false", wakeReason(), resetReason(), (unsigned)sleepSeconds, retries, (unsigned)refreshMs);
 
     if (!isnan(vbat)) {
         len += snprintf(body + len, sizeof(body) - len, ",\"vbat\":%.2f", vbat);
@@ -351,11 +395,12 @@ void setup()
     }
 
     // Render guarded so its outcome never blocks the sleep path.
-    bool renderOk = renderFrame(frame);
-    Serial.println(renderOk ? "Rendered." : "Fetch/render failed, display unchanged.");
+    uint32_t refreshMs = 0;
+    bool renderOk = renderFrame(frame, refreshMs);
+    Serial.println(renderOk ? "Rendered." : "Fetch/render failed or refresh did not finish.");
 
     uint32_t sleepSecs = frame.haveSleep ? frame.sleepSeconds : DEFAULT_SLEEP_SECONDS;
-    postTelemetry(renderOk, sleepSecs, retries, vbat);
+    postTelemetry(renderOk, sleepSecs, retries, vbat, refreshMs);
     goToSleep(sleepSecs);
 }
 
