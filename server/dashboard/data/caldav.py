@@ -26,6 +26,28 @@ log = logging.getLogger(__name__)
 
 _CONNECT_TIMEOUT_S = 10
 
+#: Prefix of the warning ``caldav.lib.vcal.fix`` logs when it repairs
+#: non-standard iCal from the server (e.g. a missing DTSTAMP).
+_FIXUP_MESSAGE = "Ical data was modified to avoid compatibility issues"
+
+
+class _QuietIcalFixups(logging.Filter):
+    """Drop caldav's iCal fix-up warning unless debug logging is on.
+
+    The warning carries a diff of the whole event — title, times, description —
+    so every affected event ends up in the log. Its rate limit is a per-process
+    counter, so each restart floods the log again. For a read-only client the
+    fix-ups are harmless; at DEBUG level they still come through.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if not str(record.msg).startswith(_FIXUP_MESSAGE):
+            return True
+        return logging.getLogger("caldav").isEnabledFor(logging.DEBUG)
+
+
+logging.getLogger("caldav").addFilter(_QuietIcalFixups())
+
 
 class CaldavCalendarSource:
     """A :class:`~dashboard.data.CalendarSource` over a read-only CalDAV account."""
