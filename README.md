@@ -205,7 +205,7 @@ The service exports `DASHBOARD_CONFIG` pointing at `config_file` (default `serve
 
 ## Grafana
 
-`grafana/esp-telemetry.json` is an importable dashboard for monitoring device health metrics forwarded via the telemetry endpoint.
+The Grafana dashboard for the device telemetry (`esp-telemetry.json`, uid `esp-epaper-telemetry`) lives in the separate homelab Grafana repo under `home/dashboards/`, deployed by Grafana Git Sync — edit it there (or in the Grafana UI), not here.
 
 ---
 
