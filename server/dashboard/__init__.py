@@ -13,6 +13,7 @@ from flask import Flask, request
 from . import api
 from .config import Settings
 from .data import DataSource, default_source
+from .health import HealthRegistry
 from .rendering import Renderer
 from .service import DashboardService
 from .telemetry import sink_for
@@ -37,7 +38,9 @@ def create_app(
         level=settings.log_level.upper(),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    source = source or default_source(settings)
+    # A custom ``source`` registers no trackers, so health then reports none.
+    health = HealthRegistry()
+    source = source or default_source(settings, health)
 
     app = Flask(__name__)
     app.config["SETTINGS"] = settings
@@ -47,12 +50,18 @@ def create_app(
         renderer=Renderer(settings),
     )
     app.extensions["telemetry"] = sink_for(settings.telemetry)
+    app.extensions["health"] = health
 
     app.register_blueprint(api.bp)
 
     @app.after_request
     def _log_request(response):
-        """Log one INFO line per handled request, transport-independent."""
+        """Log one INFO line per handled request, transport-independent.
+
+        Health probes are skipped: an uptime monitor would otherwise flood the log.
+        """
+        if request.endpoint == "api.health":
+            return response
         app.logger.info("%s %s → %s", request.method, request.path, response.status_code)
         return response
 

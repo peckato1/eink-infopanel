@@ -15,6 +15,7 @@ import requests
 from dataclasses import replace
 
 from ..config import ChmiConfig
+from ..health import SourceHealth
 from ..models import ForecastPoint, WeatherNow, WeatherRecent
 from . import WeatherSource
 
@@ -80,9 +81,11 @@ class ChmiWeatherSource:
         self,
         config: ChmiConfig,
         inner: WeatherSource,
+        health: SourceHealth | None = None,
     ) -> None:
         self._config = config
         self._inner = inner
+        self._health = health or SourceHealth("chmi_meteogram")
         self._cache: tuple[float, list[ForecastPoint]] | None = None
         self._session = requests.Session()
 
@@ -106,12 +109,14 @@ class ChmiWeatherSource:
         try:
             points = self._fetch()
         except Exception as exc:  # noqa: BLE001 — never break the dashboard
+            self._health.failed(exc)
             if cached is not None:
                 log.warning("CHMI fetch failed, using stale copy: %s", exc)
                 return _slice(cached[1], now, self._config.hours)
             log.warning("CHMI fetch failed, returning empty forecast: %s", exc)
             return []
 
+        self._health.ok()
         self._cache = (_time.monotonic(), points)
         log.debug(
             "CHMI: fetched %d hourly points for station %d",

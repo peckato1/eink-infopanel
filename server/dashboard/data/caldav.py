@@ -17,6 +17,7 @@ from datetime import datetime, time, timedelta
 import caldav
 
 from ..config import CaldavConfig
+from ..health import SourceHealth
 from ..localzone import local_zone
 from ..models import CalendarEvent
 from .ical import expand_ics
@@ -35,8 +36,10 @@ class CaldavCalendarSource:
         *,
         window_days: int = 7,
         cache_ttl_s: int = 900,
+        health: SourceHealth | None = None,
     ) -> None:
         self._config = config
+        self._health = health or SourceHealth("caldav")
         self._window_days = window_days
         self._cache_ttl_s = cache_ttl_s
         self._labels = {c.name: c.label for c in config.calendars}
@@ -59,12 +62,14 @@ class CaldavCalendarSource:
         try:
             events = self._fetch(start, end, tz)
         except Exception as exc:  # noqa: BLE001 — never break the dashboard
+            self._health.failed(exc)
             if cached is not None:
                 log.warning("CalDAV fetch failed, using stale copy: %s", exc)
                 return cached[1]
             log.warning("CalDAV fetch failed: %s", exc)
             return []
 
+        self._health.ok()
         self._cache = (_time.monotonic(), events)
         log.debug(
             "CalDAV %s: fetched %d events in window [%s, %s)",

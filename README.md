@@ -152,6 +152,13 @@ Exported metrics: `esp_rssi_dbm`, `esp_free_heap_bytes`, `esp_battery_volts`, `e
 | GET    | `/api/v1/image.bin`    | Packed frame for the firmware (`Content-Type: application/octet-stream`), with `X-Next-Wakeup` header (Unix timestamp) |
 | GET    | `/api/v1/preview`      | Current rendering as PNG (for humans)    |
 | POST   | `/api/v1/telemetry`    | Device telemetry sink (JSON body)        |
+| GET    | `/api/v1/health`       | Health for uptime monitors: last fetch outcome of each live source; 503 if any failed (see below) |
+
+`/api/v1/health` never fetches or renders, so it answers instantly however often it is polled.
+Each live source (VictoriaMetrics, CHMI meteogram and daily outlook, every ICS feed and CalDAV account) records the outcome of its real fetches during renders, and the endpoint reports those: `200 {"status": "ok"}` while all are fine, `503 {"status": "degraded"}` once any last attempt failed — the panel is then showing stale or fallback data.
+An outage therefore surfaces at the next panel refresh, not instantly; sources not yet attempted since start show as `pending` and count as healthy.
+Feeds are named by index (`ical[0]`, `caldav[0]`) and errors by exception type only, so no secret URL leaks.
+The state is per process: run gunicorn with a single worker (the OpenRC defaults do).
 
 ## Tests
 
@@ -186,7 +193,7 @@ chown -R dashboard:dashboard /opt/esp-dashboard
 # 3. Install the init script and its configuration
 install -m 0755 deploy/openrc/dashboard       /etc/init.d/dashboard
 install -m 0644 deploy/openrc/dashboard.confd /etc/conf.d/dashboard
-$EDITOR /etc/conf.d/dashboard    # set server_dir, bind, workers, user if the defaults don't fit
+$EDITOR /etc/conf.d/dashboard    # set server_dir, bind, user if the defaults don't fit
 
 # 4. Enable and start
 rc-update add dashboard default

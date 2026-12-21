@@ -11,8 +11,13 @@
 # Address gunicorn binds to.
 #bind="0.0.0.0:8080"
 
-# Number of gunicorn worker processes.
-#workers="2"
+# Number of gunicorn worker processes. Keep it at 1: source caches and the
+# state behind /api/v1/health live in process memory, so extra workers would
+# each report (and fetch) on their own.
+#workers="1"
+
+# Threads in that worker, so /api/v1/health answers while a frame is rendering.
+#threads="4"
 
 # Path to the dashboard config file (exported as DASHBOARD_CONFIG).
 #config_file="${server_dir}/config.toml"

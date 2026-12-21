@@ -17,6 +17,7 @@ import recurring_ical_events
 import requests
 
 from ..config import CalendarConfig
+from ..health import SourceHealth
 from ..localzone import local_zone
 from ..models import CalendarEvent
 
@@ -122,8 +123,13 @@ class IcalCalendarSource:
         *,
         window_days: int = 7,
         cache_ttl_s: int = 900,
+        health: list[SourceHealth] | None = None,
     ) -> None:
+        """``health`` holds one tracker per feed, in ``calendars`` order."""
         self._calendars = calendars
+        trackers = health or [SourceHealth(f"ical[{i}]") for i in range(len(calendars))]
+        # Keyed by URL like the cache; feed URLs are secret, so trackers are named by index.
+        self._health = {cal.url: t for cal, t in zip(calendars, trackers, strict=True)}
         self._window_days = window_days
         self._cache_ttl_s = cache_ttl_s
         # url -> (monotonic fetch time, raw ICS bytes)
@@ -170,6 +176,7 @@ class IcalCalendarSource:
             resp.raise_for_status()
             raw = resp.content
         except requests.RequestException as exc:
+            self._health[url].failed(exc)
             if cached is not None:
                 log.warning(
                     "calendar fetch failed for %s, using stale copy: %s", url, exc
@@ -178,5 +185,6 @@ class IcalCalendarSource:
             log.warning("calendar fetch failed for %s: %s", url, exc)
             return None
 
+        self._health[url].ok()
         self._cache[url] = (_time.monotonic(), raw)
         return raw

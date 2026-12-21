@@ -6,9 +6,11 @@ Kept deliberately thin: each route delegates to the :class:`DashboardService` re
 from __future__ import annotations
 
 import io
+import json
 
 from flask import Blueprint, Response, current_app, jsonify, request
 
+from .health import HealthRegistry
 from .service import DashboardService
 from .telemetry import TelemetrySink
 
@@ -17,6 +19,10 @@ bp = Blueprint("api", __name__, url_prefix="/api/v1")
 
 def _service() -> DashboardService:
     return current_app.extensions["dashboard"]
+
+
+def _health() -> HealthRegistry:
+    return current_app.extensions["health"]
 
 
 def _telemetry() -> TelemetrySink:
@@ -48,6 +54,26 @@ def preview() -> Response:
     image.save(buf, format="PNG")
     buf.seek(0)
     return Response(buf, status=200, headers={"Content-Type": "image/png"})
+
+
+@bp.get("/health")
+def health() -> Response:
+    """Health for uptime monitors: the last fetch outcome of every live source.
+
+    Reads what the sources recorded during real renders — it neither fetches nor renders, so it answers instantly.
+    503 when any source's last attempt failed (the panel is then showing stale or fallback data); sources not yet attempted since start count as healthy.
+    """
+    statuses = _health().statuses()
+    healthy = all(s.state != "error" for s in statuses)
+    body = {
+        "status": "ok" if healthy else "degraded",
+        "sources": {s.name: s.to_json() for s in statuses},
+    }
+    return Response(
+        json.dumps(body),
+        status=200 if healthy else 503,
+        content_type="application/json",
+    )
 
 
 @bp.post("/telemetry")

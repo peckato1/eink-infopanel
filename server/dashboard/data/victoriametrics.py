@@ -18,6 +18,7 @@ from datetime import datetime
 import requests
 
 from ..config import VictoriaMetricsConfig
+from ..health import SourceHealth
 from ..models import ForecastPoint, WeatherNow, WeatherRecent
 from . import WeatherSource
 
@@ -53,9 +54,11 @@ class VictoriaMetricsWeatherSource:
         fallback: WeatherSource,
         *,
         cache_ttl_s: int = 900,
+        health: SourceHealth | None = None,
     ) -> None:
         self._config = config
         self._fallback = fallback
+        self._health = health or SourceHealth("victoriametrics")
         self._cache_ttl_s = cache_ttl_s
         self._cache: tuple[float, _Live] | None = None
         # Reused across queries for connection keep-alive.
@@ -84,12 +87,14 @@ class VictoriaMetricsWeatherSource:
         try:
             live = self._fetch()
         except Exception as exc:  # noqa: BLE001 — never break the dashboard
+            self._health.failed(exc)
             if cached is not None:
                 log.warning("VictoriaMetrics query failed, using stale copy: %s", exc)
                 return cached[1]
             log.warning("VictoriaMetrics query failed, using fallback weather: %s", exc)
             return None
 
+        self._health.ok()
         self._cache = (_time.monotonic(), live)
         return live
 

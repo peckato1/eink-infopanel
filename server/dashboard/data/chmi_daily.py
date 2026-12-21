@@ -14,6 +14,7 @@ from datetime import datetime
 
 import requests
 
+from ..health import SourceHealth
 from ..models import DailyForecastPoint
 from .chmi import icon_to_lucide
 
@@ -51,8 +52,14 @@ def _daily_icon(weather: int | None, weather_icon: int | None) -> str:
 class ChmiDailyForecastSource:
     """A daily-outlook source backed by the CHMI forecast endpoint."""
 
-    def __init__(self, days: int = 7, cache_ttl_s: int = 3600) -> None:
+    def __init__(
+        self,
+        days: int = 7,
+        cache_ttl_s: int = 3600,
+        health: SourceHealth | None = None,
+    ) -> None:
         self._days = days
+        self._health = health or SourceHealth("chmi_daily")
         self._cache_ttl_s = cache_ttl_s
         self._cache: tuple[float, list[DailyForecastPoint]] | None = None
         self._session = requests.Session()
@@ -72,12 +79,14 @@ class ChmiDailyForecastSource:
         try:
             points = _fetch(self._session)
         except Exception as exc:  # noqa: BLE001 — never break the dashboard
+            self._health.failed(exc)
             if cached is not None:
                 log.warning("CHMI daily fetch failed, using stale copy: %s", exc)
                 return cached[1]
             log.warning("CHMI daily fetch failed, returning empty outlook: %s", exc)
             return []
 
+        self._health.ok()
         self._cache = (_time.monotonic(), points)
         log.debug("CHMI daily: fetched %d days", len(points))
         return points

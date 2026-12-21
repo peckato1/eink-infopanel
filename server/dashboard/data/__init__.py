@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Protocol
 
 from ..config import Settings
+from ..health import HealthRegistry
 from ..models import (
     CalendarEvent,
     DailyForecastPoint,
@@ -98,11 +99,16 @@ class MergedCalendarSource:
         return events
 
 
-def default_source(settings: Settings) -> DataSource:
+def default_source(
+    settings: Settings, health: HealthRegistry | None = None
+) -> DataSource:
     """The data source used when the app is created without an explicit one.
+
+    Each live provider reports its fetch outcomes to a tracker in ``health``; the placeholder and the locally computed sun times need none.
 
     Live providers are wired in only when configured; the weather half (unless VictoriaMetrics is set up) and any unconfigured calendar fall back to the :class:`PlaceholderSource` fixture.
     """
+    health = health or HealthRegistry()
     placeholder = PlaceholderSource()
 
     weather: WeatherSource = placeholder
@@ -113,12 +119,17 @@ def default_source(settings: Settings) -> DataSource:
             settings.victoriametrics,
             fallback=placeholder,
             cache_ttl_s=settings.victoriametrics.cache_ttl_s,
+            health=health.tracker("victoriametrics"),
         )
 
     if settings.forecast is not None:
         from .chmi import ChmiWeatherSource
 
-        weather = ChmiWeatherSource(settings.forecast, inner=weather)
+        weather = ChmiWeatherSource(
+            settings.forecast,
+            inner=weather,
+            health=health.tracker("chmi_meteogram"),
+        )
 
     if settings.location is not None:
         from .suntimes import SunTimesWeatherSource
@@ -132,6 +143,7 @@ def default_source(settings: Settings) -> DataSource:
         daily = ChmiDailyForecastSource(
             days=settings.forecast.daily_days,
             cache_ttl_s=settings.forecast.cache_ttl_s,
+            health=health.tracker("chmi_daily"),
         )
 
     calendars: list[CalendarSource] = []
@@ -143,17 +155,22 @@ def default_source(settings: Settings) -> DataSource:
                 settings.calendars,
                 window_days=settings.calendar_window_days,
                 cache_ttl_s=settings.calendar_cache_ttl_s,
+                health=[
+                    health.tracker(f"ical[{i}]")
+                    for i in range(len(settings.calendars))
+                ],
             )
         )
     if settings.caldavs:
         from .caldav import CaldavCalendarSource
 
-        for caldav in settings.caldavs:
+        for i, caldav in enumerate(settings.caldavs):
             calendars.append(
                 CaldavCalendarSource(
                     caldav,
                     window_days=settings.calendar_window_days,
                     cache_ttl_s=settings.calendar_cache_ttl_s,
+                    health=health.tracker(f"caldav[{i}]"),
                 )
             )
 
