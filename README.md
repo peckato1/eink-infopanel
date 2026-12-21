@@ -243,6 +243,10 @@ Crash dumps are decoded in place thanks to `monitor_filters = esp32_exception_de
 `BAT_DIVIDER 2.0` must match the actual ratio on your board — if `esp_battery_volts` in the server telemetry looks wrong, measure the real divider and update the constant.
 Comment out the `#define BAT_ADC_PIN` block entirely if your board has no divider.
 
+The battery is read first on every wake, at rest (panel and WiFi still off).
+Below `LOW_BATTERY_V` (3.40 V) the firmware draws a static "Battery low" screen locally, once, reports it in telemetry, and from then on only wakes hourly to re-check the battery — no WiFi, no refresh, since a refresh on a nearly empty cell risks a brownout mid-waveform that can leave the panel black.
+Normal operation resumes above `LOW_BATTERY_CLEAR_V` (3.50 V); the gap keeps it from flapping around the threshold.
+
 ## Sleep and wake policy
 
 The server's `X-Next-Wakeup` response header carries a Unix timestamp.

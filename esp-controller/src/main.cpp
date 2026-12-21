@@ -1,3 +1,5 @@
+#include <Fonts/FreeSansBold24pt7b.h>
+#include <Fonts/FreeSans18pt7b.h>
 #include <GxEPD2_3C.h>
 #include <HTTPClient.h>
 #include <WiFi.h>
@@ -32,6 +34,15 @@
 // therefore keep waiting on BUSY ourselves, up to this long in total.
 #define REFRESH_MAX_MS 90000UL
 
+// Low battery: below LOW_BATTERY_V (read at rest, before WiFi) show a static
+// "battery low" screen once, then only wake hourly to re-check the battery —
+// no WiFi, no refresh. A refresh on a nearly empty cell risks a brownout
+// mid-waveform. Normal operation resumes above LOW_BATTERY_CLEAR_V; the gap
+// keeps the panel from flapping around the threshold.
+#define LOW_BATTERY_V 3.40f
+#define LOW_BATTERY_CLEAR_V 3.50f
+#define LOW_BATTERY_CHECK_SECONDS 3600UL
+
 // API endpoint paths, appended to SECRET_API_PREFIX (from secrets.h).
 #define API_IMAGE_PATH "/api/v1/image.bin"
 #define API_TELEMETRY_PATH "/api/v1/telemetry"
@@ -55,6 +66,14 @@ static const int STRIP_H = 80; // strip height (640 / 80 = 8 strips)
 // Buffers for one strip (static → no allocation, no fragmentation).
 uint8_t blackStrip[STRIDE * STRIP_H]; // 9600 B
 uint8_t redStrip[STRIDE * STRIP_H]; // 9600 B
+
+// Survives deep sleep (not a reset): whether the panel already shows the
+// low-battery screen, so it is drawn once rather than on every wake.
+RTC_DATA_ATTR bool lowBatteryShown = false;
+
+// Whether the panel was powered and initialised this boot; goToSleep() only
+// talks to it then (in low-battery checks it is never switched on).
+static bool panelOn = false;
 
 #if ROTATE_180
 // Reverse the 8 bits of a byte (bit 0 <-> bit 7). This is the horizontal half of
@@ -246,19 +265,26 @@ FrameResult fetchFrame(float vbat)
     return r;
 }
 
+/** @brief Powers the panel and initialises the controller. */
+void panelPowerOn()
+{
+    pinMode(EPD_PWR, OUTPUT);
+    digitalWrite(EPD_PWR, HIGH); // power on e-paper
+    delay(50);
+    display.init(115200);
+    display.setRotation(0); // irrelevant for writeImage (native 960x640)
+    panelOn = true;
+}
+
 /**
- * Issues a full refresh of the frame. Called only when imageOk to avoid a partial image on screen.
+ * Refreshes the panel from controller RAM and waits for it to finish.
  * GxEPD2's refresh() returns after at most 25 s even if the panel is still busy, so keep
  * waiting for BUSY to clear (up to REFRESH_MAX_MS) before anyone cuts the panel's power.
- * @param refreshMs set to how long the refresh took, BUSY included (0 if none was issued).
- * @return true if the refresh was issued and finished; false if there was nothing to show
- *         or the panel was still busy after REFRESH_MAX_MS.
+ * @param refreshMs set to how long the refresh took, BUSY included.
+ * @return true if the panel finished within REFRESH_MAX_MS.
  */
-bool renderFrame(const FrameResult& r, uint32_t& refreshMs)
+bool refreshAndWait(uint32_t& refreshMs)
 {
-    refreshMs = 0;
-    if (!r.imageOk)
-        return false;
     unsigned long start = millis();
     display.refresh(false);
     while (digitalRead(EPD_BUSY) == HIGH && millis() - start < REFRESH_MAX_MS)
@@ -267,6 +293,75 @@ bool renderFrame(const FrameResult& r, uint32_t& refreshMs)
     bool done = digitalRead(EPD_BUSY) != HIGH;
     Serial.printf("Refresh %s after %u ms\n", done ? "finished" : "STILL BUSY", (unsigned)refreshMs);
     return done;
+}
+
+/**
+ * Refreshes a fetched frame. Called only when imageOk to avoid a partial image on screen.
+ * @param refreshMs set to how long the refresh took (0 if none was issued).
+ * @return true if the refresh was issued and finished.
+ */
+bool renderFrame(const FrameResult& r, uint32_t& refreshMs)
+{
+    refreshMs = 0;
+    if (!r.imageOk)
+        return false;
+    return refreshAndWait(refreshMs);
+}
+
+/** @brief Prints text horizontally centred on the canvas at baseline y. */
+static void printCentered(GFXcanvas1& c, const char* text, int16_t y)
+{
+    int16_t bx, by;
+    uint16_t bw, bh;
+    c.getTextBounds(text, 0, y, &bx, &by, &bw, &bh);
+    c.setCursor((c.width() - (int16_t)bw) / 2 - bx, y);
+    c.print(text);
+}
+
+/**
+ * Draws the static low-battery screen locally (no network) and refreshes the panel.
+ * Drawn on a full-frame 1-bpp canvas in the portrait design orientation; the canvas
+ * rotation maps it onto the controller the same way the server's frames end up
+ * (rotated 90° clockwise into native landscape, plus ROTATE_180).
+ * @return true if the refresh finished.
+ */
+bool showLowBattery(float vbat, uint32_t& refreshMs)
+{
+    refreshMs = 0;
+    GFXcanvas1 canvas(W, H); // 76.8 kB on the heap, freed on return
+    if (!canvas.getBuffer()) {
+        Serial.println("Low battery: canvas allocation failed");
+        return false;
+    }
+    canvas.setRotation(ROTATE_180 ? 3 : 1); // portrait 640x960 drawing space
+    canvas.fillScreen(1); // 1 = white in the black plane
+    const int16_t cw = canvas.width(); // 640
+
+    // Battery outline with a single sliver of charge left.
+    const int16_t bw = 360, bh = 170, t = 12, x0 = (cw - bw) / 2, y0 = 260;
+    for (int16_t i = 0; i < t; ++i)
+        canvas.drawRect(x0 + i, y0 + i, bw - 2 * i, bh - 2 * i, 0);
+    canvas.fillRect(x0 + bw, y0 + bh / 2 - 35, 28, 70, 0); // terminal
+    canvas.fillRect(x0 + t + 14, y0 + t + 14, 44, bh - 2 * (t + 14), 0); // last bar
+
+    canvas.setTextColor(0);
+    canvas.setFont(&FreeSansBold24pt7b);
+    canvas.setTextSize(2);
+    printCentered(canvas, "Battery low", 600);
+    canvas.setFont(&FreeSans18pt7b);
+    canvas.setTextSize(1);
+    printCentered(canvas, "Please charge the panel", 680);
+    if (!isnan(vbat)) {
+        char v[16];
+        snprintf(v, sizeof(v), "%.2f V", vbat);
+        printCentered(canvas, v, 740);
+    }
+
+    // Stream to controller RAM strip by strip; the red plane stays empty (all 1).
+    memset(redStrip, 0xFF, sizeof(redStrip));
+    for (int y = 0; y < H; y += STRIP_H)
+        display.writeImage(canvas.getBuffer() + (size_t)y * STRIDE, redStrip, 0, y, W, STRIP_H);
+    return refreshAndWait(refreshMs);
 }
 
 /** @brief Reads battery voltage from ADC (calibrated mV → V via divider). Returns NAN if unavailable. */
@@ -356,8 +451,10 @@ void goToSleep(uint32_t seconds)
 
     WiFi.disconnect(true);
     WiFi.mode(WIFI_OFF);
-    display.hibernate();
-    digitalWrite(EPD_PWR, LOW); // e-paper holds image without power
+    if (panelOn) {
+        display.hibernate();
+        digitalWrite(EPD_PWR, LOW); // e-paper holds image without power
+    }
 
     esp_sleep_enable_timer_wakeup((uint64_t)seconds * 1000000ULL);
     Serial.printf("Deep sleep for %u s...\n", seconds);
@@ -369,12 +466,28 @@ void setup()
 {
     Serial.begin(115200);
 
-    pinMode(EPD_PWR, OUTPUT);
-    digitalWrite(EPD_PWR, HIGH); // power on e-paper
-    delay(50);
+    // Read the battery first, at rest (panel and WiFi off), and reuse the reading
+    // for the low-battery check, the image request and telemetry.
+    float vbat = readBattery();
 
-    display.init(115200);
-    display.setRotation(0); // irrelevant for writeImage (native 960x640)
+    bool lowBattery = !isnan(vbat) && vbat < (lowBatteryShown ? LOW_BATTERY_CLEAR_V : LOW_BATTERY_V);
+    if (lowBattery) {
+        Serial.printf("Battery low (%.2f V)\n", vbat);
+        if (!lowBatteryShown) {
+            // Show the screen once, and report it once so the reason the panel went
+            // quiet is visible in telemetry; later wakes only re-check the battery.
+            panelPowerOn();
+            uint32_t refreshMs = 0;
+            bool ok = showLowBattery(vbat, refreshMs);
+            lowBatteryShown = ok;
+            if (connectWiFi(15000))
+                postTelemetry(ok, LOW_BATTERY_CHECK_SECONDS, 0, vbat, refreshMs);
+        }
+        goToSleep(LOW_BATTERY_CHECK_SECONDS);
+    }
+    lowBatteryShown = false;
+
+    panelPowerOn();
 
     // Without WiFi we can do nothing, sleep and retry later.
     if (!connectWiFi(15000)) {
@@ -384,9 +497,6 @@ void setup()
     // Fetch image + next wakeup from response headers. A fetch can fail on a
     // transient network hiccup or a short stream, so retry a couple of times
     // before giving up (up to 3 attempts total).
-    // Read the battery once and reuse it for the image request and telemetry.
-    float vbat = readBattery();
-
     FrameResult frame = fetchFrame(vbat);
     int retries = 0;
     for (; !frame.imageOk && retries < 2; retries++) {

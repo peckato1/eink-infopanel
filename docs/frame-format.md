@@ -155,4 +155,6 @@ The server simply returns `build_frame(...)` as the GET response body.
 
 - The board wakes up (deep-sleep timer), connects to WiFi, issues the GET, streams strips via `writeImage`, triggers a single full refresh, and goes back to sleep.
 - On error (WiFi / HTTP / timeout) it **does not refresh** — the last image stays on the display and it retries after the fallback sleep interval.
+- After the refresh it waits for the panel to release BUSY (up to 90 s) before cutting its power; GxEPD2 alone gives up after 25 s, mid-refresh.
+- On a low battery (below 3.40 V at rest) it skips the server entirely: it draws a local "Battery low" screen once, then wakes hourly only to re-check the battery, resuming above 3.50 V.
 - Strip order (top to bottom) matches the stream; the firmware reads sequentially and never buffers more than one strip in RAM.
