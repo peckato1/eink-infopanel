@@ -32,7 +32,7 @@ depend() {
 start_pre() {
 	if [ ! -x "${command}" ]; then
 		eerror "gunicorn not found at ${command}"
-		eerror "Install it into the project venv: cd ${server_dir} && uv add gunicorn"
+		eerror "Install it into the project venv: cd ${server_dir} && uv sync"
 		return 1
 	fi
 	checkpath --directory --owner "${command_user}" --mode 0755 "$(dirname "${output_log}")"

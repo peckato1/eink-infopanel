@@ -10,6 +10,7 @@ dependencies = [
     "icalendar>=7.0",
     "recurring-ical-events>=3.0",
     "caldav>=3.0",
+    "gunicorn>=26.0.0",
 ]
 
 [project.optional-dependencies]

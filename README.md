@@ -171,7 +171,7 @@ uv run pytest
 ## Production deployment
 
 ```sh
-uv add gunicorn                     # add to project deps
+uv sync                             # install the locked deps, gunicorn included
 uv run gunicorn wsgi:app -b 0.0.0.0:8080
 ```
 
@@ -183,9 +183,9 @@ Or point any WSGI server at the `app` object in `wsgi.py`.
 It assumes the repository lives at `/opt/esp-dashboard` (adjust `server_dir` in the conf.d file otherwise).
 
 ```sh
-# 1. Add gunicorn to the project venv (the service runs .venv/bin/gunicorn directly)
+# 1. Install the project venv (the service runs .venv/bin/gunicorn directly)
 cd /opt/esp-dashboard/server
-uv add gunicorn
+uv sync
 
 # 2. Create a dedicated system user that owns the checkout
 addgroup --system dashboard
