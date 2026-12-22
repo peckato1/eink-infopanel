@@ -61,10 +61,10 @@ def health() -> Response:
     """Health for uptime monitors: the last fetch outcome of every live source.
 
     Reads what the sources recorded during real renders — it neither fetches nor renders, so it answers instantly.
-    503 when any source's last attempt failed (the panel is then showing stale or fallback data); sources not yet attempted since start count as healthy.
+    503 when any source has an outage: it kept failing for ``FAILURE_TOLERANCE_S``, or has not succeeded once since start. A shorter failure only shows in that source's ``state``; sources not yet attempted count as healthy.
     """
     statuses = _health().statuses()
-    healthy = all(s.state != "error" for s in statuses)
+    healthy = not any(s.outage for s in statuses)
     body = {
         "status": "ok" if healthy else "degraded",
         "sources": {s.name: s.to_json() for s in statuses},

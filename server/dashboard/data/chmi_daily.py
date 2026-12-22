@@ -12,17 +12,14 @@ import logging
 import time as _time
 from datetime import datetime
 
-import requests
-
 from ..health import SourceHealth
 from ..models import DailyForecastPoint
 from .chmi import icon_to_lucide
+from .chmi_http import get_json
 
 log = logging.getLogger(__name__)
 
 _URL = "https://data-provider.chmi.cz/api/graphs/graf.forecast"
-_TIMEOUT_S = 10
-_USER_AGENT = "esp-epaper-dashboard/1.0 (+chmi)"
 
 
 def _daily_icon(weather: int | None, weather_icon: int | None) -> str:
@@ -62,7 +59,6 @@ class ChmiDailyForecastSource:
         self._health = health or SourceHealth("chmi_daily")
         self._cache_ttl_s = cache_ttl_s
         self._cache: tuple[float, list[DailyForecastPoint]] | None = None
-        self._session = requests.Session()
 
     def daily(self, now: datetime) -> list[DailyForecastPoint]:
         points = self._get(now)
@@ -77,7 +73,7 @@ class ChmiDailyForecastSource:
             return cached[1]
 
         try:
-            points = _fetch(self._session)
+            points = _parse(get_json(_URL))
         except Exception as exc:  # noqa: BLE001 — never break the dashboard
             self._health.failed(exc)
             if cached is not None:
@@ -90,12 +86,6 @@ class ChmiDailyForecastSource:
         self._cache = (_time.monotonic(), points)
         log.debug("CHMI daily: fetched %d days", len(points))
         return points
-
-
-def _fetch(session: requests.Session) -> list[DailyForecastPoint]:
-    resp = session.get(_URL, headers={"User-Agent": _USER_AGENT}, timeout=_TIMEOUT_S)
-    resp.raise_for_status()
-    return _parse(resp.json())
 
 
 def _parse(data: dict) -> list[DailyForecastPoint]:

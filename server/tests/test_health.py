@@ -9,6 +9,7 @@ import logging
 import sys
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -66,7 +67,7 @@ def test_health_without_sources_is_ok_and_does_not_fetch():
     assert resp.get_json() == {"status": "ok", "sources": {}}
 
 
-def test_health_is_503_when_any_source_failed():
+def test_health_is_503_when_a_source_never_succeeded():
     app = _app()
     registry = app.extensions["health"]
     registry.tracker("good").ok()
@@ -82,6 +83,42 @@ def test_health_is_503_when_any_source_failed():
     assert body["sources"]["bad"]["error"] == "Timeout"
     assert body["sources"]["bad"]["last_ok"] is None
     assert body["sources"]["pending"]["state"] == "pending"
+
+
+def _health_at(app, tracker, hour, ok):
+    """Record a fetch outcome at ``hour`` and return the endpoint's status code."""
+    with patch("dashboard.health.time.time", return_value=hour * 3600.0):
+        tracker.ok() if ok else tracker.failed(requests.ConnectionError("x"))
+    return app.test_client().get("/api/v1/health").status_code
+
+
+def test_short_failure_is_tolerated():
+    app = _app()
+    tracker = app.extensions["health"].tracker("x")
+    assert _health_at(app, tracker, 10, ok=True) == 200
+    assert _health_at(app, tracker, 11, ok=False) == 200
+    body = app.test_client().get("/api/v1/health").get_json()
+    assert body["status"] == "ok"
+    assert body["sources"]["x"]["state"] == "error"
+    assert body["sources"]["x"]["failing_since"] is not None
+
+
+def test_lasting_failure_is_an_outage_until_recovery():
+    app = _app()
+    tracker = app.extensions["health"].tracker("x")
+    _health_at(app, tracker, 10, ok=True)
+    assert _health_at(app, tracker, 11, ok=False) == 200
+    assert _health_at(app, tracker, 13.5, ok=False) == 200
+    assert _health_at(app, tracker, 14, ok=False) == 503
+    assert _health_at(app, tracker, 14.5, ok=True) == 200
+    assert _health_at(app, tracker, 15, ok=False) == 200
+
+
+def test_quiet_hours_do_not_count_as_failing():
+    app = _app()
+    tracker = app.extensions["health"].tracker("x")
+    _health_at(app, tracker, 23, ok=True)
+    assert _health_at(app, tracker, 30, ok=False) == 200
 
 
 def test_pending_sources_count_as_healthy():
@@ -103,15 +140,14 @@ def test_recovery_clears_the_error_and_keeps_last_ok():
 def test_source_records_real_fetch_outcomes():
     tracker = SourceHealth("chmi_daily")
     source = ChmiDailyForecastSource(cache_ttl_s=0, health=tracker)
-    session = _FakeSession({"data": []})
-    source._session = session
-
     assert tracker.status().state == "pending"
-    source.daily(datetime.now())
+    with patch("dashboard.data.chmi_daily.get_json", return_value={"data": []}):
+        source.daily(datetime.now())
     assert tracker.status().state == "ok"
 
-    session.down = True
-    source.daily(datetime.now())
+    down = requests.ConnectionError("down")
+    with patch("dashboard.data.chmi_daily.get_json", side_effect=down):
+        source.daily(datetime.now())
     status = tracker.status()
     assert status.state == "error"
     assert status.error == "ConnectionError"
@@ -157,7 +193,10 @@ def test_health_is_not_logged(caplog):
 
 if __name__ == "__main__":
     test_health_without_sources_is_ok_and_does_not_fetch()
-    test_health_is_503_when_any_source_failed()
+    test_health_is_503_when_a_source_never_succeeded()
+    test_short_failure_is_tolerated()
+    test_lasting_failure_is_an_outage_until_recovery()
+    test_quiet_hours_do_not_count_as_failing()
     test_pending_sources_count_as_healthy()
     test_recovery_clears_the_error_and_keeps_last_ok()
     test_source_records_real_fetch_outcomes()

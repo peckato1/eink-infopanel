@@ -10,14 +10,13 @@ import logging
 import time as _time
 from datetime import datetime, timedelta
 
-import requests
-
 from dataclasses import replace
 
 from ..config import ChmiConfig
 from ..health import SourceHealth
 from ..models import ForecastPoint, WeatherNow, WeatherRecent
 from . import WeatherSource
+from .chmi_http import get_json
 
 # CHMI meteogram icon code → Lucide icon name, mapped explicitly per code.
 #
@@ -70,8 +69,6 @@ def icon_to_lucide(code: int) -> str:
 log = logging.getLogger(__name__)
 
 _BASE_URL = "https://data-provider.chmi.cz/api/graphs/graf.meteogram"
-_TIMEOUT_S = 10
-_USER_AGENT = "esp-epaper-dashboard/1.0 (+chmi)"
 
 
 class ChmiWeatherSource:
@@ -87,7 +84,6 @@ class ChmiWeatherSource:
         self._inner = inner
         self._health = health or SourceHealth("chmi_meteogram")
         self._cache: tuple[float, list[ForecastPoint]] | None = None
-        self._session = requests.Session()
 
     def weather(
         self, now: datetime
@@ -126,14 +122,7 @@ class ChmiWeatherSource:
         return _slice(points, now, self._config.hours)
 
     def _fetch(self) -> list[ForecastPoint]:
-        url = f"{_BASE_URL}/{self._config.station_id}"
-        resp = self._session.get(
-            url,
-            headers={"User-Agent": _USER_AGENT},
-            timeout=_TIMEOUT_S,
-        )
-        resp.raise_for_status()
-        return _parse(resp.json())
+        return _parse(get_json(f"{_BASE_URL}/{self._config.station_id}"))
 
 
 def _slice(

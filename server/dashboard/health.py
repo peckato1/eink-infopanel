@@ -15,6 +15,10 @@ import threading
 import time
 from dataclasses import dataclass
 
+#: How long a source may keep failing before it counts as an outage. Until then
+#: the panel shows a stale copy that is still good enough.
+FAILURE_TOLERANCE_S = 3 * 3600
+
 
 @dataclass(frozen=True)
 class SourceStatus:
@@ -26,6 +30,21 @@ class SourceStatus:
     last_attempt: float | None
     last_ok: float | None
     error: str | None
+    #: First failure of the current unbroken run of failures.
+    failing_since: float | None = None
+
+    @property
+    def outage(self) -> bool:
+        """Whether the source is down for long enough to raise an alarm.
+
+        A source with no successful fetch since start has no stale copy to show, so its first failure counts.
+        Otherwise the run of failures must span the tolerance, measured from its first to its latest failed attempt, not from the last success or up to now: nothing is fetched during quiet hours, so a single failure next to them must not look like a long outage.
+        """
+        if self.state != "error":
+            return False
+        if self.last_ok is None:
+            return True
+        return self.last_attempt - self.failing_since >= FAILURE_TOLERANCE_S
 
     def to_json(self) -> dict:
         return {
@@ -33,6 +52,7 @@ class SourceStatus:
             "last_attempt": _iso(self.last_attempt),
             "last_ok": _iso(self.last_ok),
             "error": self.error,
+            "failing_since": _iso(self.failing_since),
         }
 
 
@@ -45,16 +65,20 @@ class SourceHealth:
         self._last_attempt: float | None = None
         self._last_ok: float | None = None
         self._error: str | None = None
+        self._failing_since: float | None = None
 
     def ok(self) -> None:
         now = time.time()
         with self._lock:
             self._last_attempt = self._last_ok = now
             self._error = None
+            self._failing_since = None
 
     def failed(self, exc: BaseException) -> None:
         with self._lock:
             self._last_attempt = time.time()
+            if self._failing_since is None:
+                self._failing_since = self._last_attempt
             self._error = type(exc).__name__
 
     def status(self) -> SourceStatus:
@@ -69,6 +93,7 @@ class SourceHealth:
                 last_attempt=self._last_attempt,
                 last_ok=self._last_ok,
                 error=self._error,
+                failing_since=self._failing_since,
             )
 
 

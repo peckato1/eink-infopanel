@@ -152,11 +152,13 @@ Exported metrics: `esp_rssi_dbm`, `esp_free_heap_bytes`, `esp_battery_volts`, `e
 | GET    | `/api/v1/image.bin`    | Packed frame for the firmware (`Content-Type: application/octet-stream`), with `X-Next-Wakeup` header (Unix timestamp) |
 | GET    | `/api/v1/preview`      | Current rendering as PNG (for humans)    |
 | POST   | `/api/v1/telemetry`    | Device telemetry sink (JSON body)        |
-| GET    | `/api/v1/health`       | Health for uptime monitors: last fetch outcome of each live source; 503 if any failed (see below) |
+| GET    | `/api/v1/health`       | Health for uptime monitors: last fetch outcome of each live source; 503 on a lasting outage (see below) |
 
 `/api/v1/health` never fetches or renders, so it answers instantly however often it is polled.
-Each live source (VictoriaMetrics, CHMI meteogram and daily outlook, every ICS feed and CalDAV account) records the outcome of its real fetches during renders, and the endpoint reports those: `200 {"status": "ok"}` while all are fine, `503 {"status": "degraded"}` once any last attempt failed — the panel is then showing stale or fallback data.
-An outage therefore surfaces at the next panel refresh, not instantly; sources not yet attempted since start show as `pending` and count as healthy.
+Each live source (VictoriaMetrics, CHMI meteogram and daily outlook, every ICS feed and CalDAV account) records the outcome of its real fetches during renders, and the endpoint reports those: `200 {"status": "ok"}` normally, `503 {"status": "degraded"}` once any source has kept failing for 3 hours, or fails without a single success since start.
+A shorter failure keeps the 200 and shows only as that source's `"state": "error"` with `failing_since`; the panel is then using stale data.
+The 3 hours run from the first to the latest failed attempt, so a single failure after quiet hours is tolerated (but failing both before and after them is an outage).
+The state changes only at panel refreshes; sources not yet attempted since start show as `pending` and count as healthy.
 Feeds are named by index (`ical[0]`, `caldav[0]`) and errors by exception type only, so no secret URL leaks.
 The state is per process: run gunicorn with a single worker (the OpenRC defaults do).
 
